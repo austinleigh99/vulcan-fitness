@@ -874,6 +874,14 @@
   .onb .onbskip { margin-left:auto; }
   .onbmsg { color:var(--danger-t); font-size:13px; font-weight:700; margin:0 0 10px; text-align:center; }
   .onb .pv { margin-top:18px; }
+  .pkblock { margin:18px 0 8px; padding:14px; border:1px solid var(--line); border-radius:16px; background:var(--card); }
+  .pkt { font-size:16px; font-weight:800; } .pks { font-size:10.5px; font-weight:800; letter-spacing:.06em; color:var(--muted); margin:4px 0 10px; line-height:1.45; }
+  .pkrowb { display:flex; gap:10px; align-items:center; } .pkrowb .pkgo { flex:1; margin:0; } .pkrowb .pkclr { flex:none; width:auto; margin:0; padding:12px 14px; background:transparent; color:var(--muted); border:1px solid var(--line); }
+  .pksearch { width:100%; margin:0 0 8px; padding:12px 14px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:inherit; font-size:16px; }
+  .pkhead { margin:14px 0 4px; font-size:11px; font-weight:800; letter-spacing:.08em; color:var(--muted); text-transform:uppercase; }
+  .pkrow { display:flex; align-items:center; gap:12px; width:100%; margin:0; padding:11px 8px; background:transparent; color:inherit; border:0; border-top:1px solid var(--line); text-align:left; font-size:15px; font-weight:600; border-radius:0; }
+  .pkbox { flex:none; width:24px; height:24px; border-radius:8px; border:2px solid var(--line); display:flex; align-items:center; justify-content:center; font-weight:900; font-size:14px; color:var(--on-accent); }
+  .pkrow.on .pkbox { background:var(--accent); border-color:var(--accent); } .pkrow.on { font-weight:800; }
   .fmtbox { margin:0 0 12px; padding:12px; border:1px solid var(--line); border-radius:14px; background:var(--card); }
   .fmtl { font-size:11px; font-weight:800; letter-spacing:.08em; color:var(--muted); margin:8px 0 6px; } .fmtbox .fmtl:first-child { margin-top:0; }
   .fmtbox .chips { gap:8px; flex-wrap:wrap; overflow:visible; } .fmtbox .chip { padding:9px 16px; }
@@ -2016,6 +2024,7 @@
   function buildPlan() {
     if (!planLoc || !planType) return say($('planMsg'), 'Pick a location and a workout type first.', 'err');
     say($('planMsg'), '');
+    { const pkKey = { strength: 'strength', calisthenics: 'calis', abs: 'abs' }[planType]; if (pkKey) PICK[pkKey].clear(); }   // a fresh start each time you open a builder
     if (planType === 'strength') return openStrengthConfig();
     if (planType === 'cardio') return openCardioConfig();
     if (planType === 'calisthenics') return openCalisConfig();
@@ -2274,7 +2283,72 @@
     window.scrollTo(0, 0);
   };
 
+
+  // ===== Pick your own exercises (optional) for Custom Plan strength, calisthenics and abs workouts =====
+  // Leave it empty and the app designs the whole workout. Pick a few and they go in first; the app then fills the rest of your time
+  // with other exercises for the target areas you chose.
+  const PICK = { strength: new Set(), calis: new Set(), abs: new Set() };
+  const PICK_PAINT = {};
+  const PICK_DEF = {
+    strength: { btn: 'cfgBuild', title: 'Strength', pool: () => {
+      const groups = cfg.muscles.size ? MUSCLES.filter(m => cfg.muscles.has(m)) : AREAS[cfg.area].groups, olyOn = !!(appData && appData.prefs && appData.prefs.olympic);
+      return pkGroups(injFilter(EXERCISES.filter(e => groups.includes(e[1]) && reqOk(e[2]) && (e[4] !== 'oly' || olyOn))), e => e[1], g => cap(g), groups);
+    } },
+    calis: { btn: 'calBuild', title: 'Calisthenics', pool: () => {
+      const want = new Set(); calCfg.cats.forEach(c => c === 'full' ? ['back', 'chest', 'legs', 'core', 'full'].forEach(x => want.add(x)) : want.add(c));
+      const lab = { back: 'Back / Biceps', chest: 'Chest / Shoulders / Triceps', legs: 'Legs / Glutes', core: 'Core', full: 'Full body' };
+      return pkGroups(injFilter(CAL_EX.filter(e => want.has(e[1]) && (e[2] === 'both' || e[2] === planLoc))), e => e[1], g => lab[g] || cap(g), CAL_ORDER);
+    } },
+    abs: { btn: 'absBuild', title: 'Abs', pool: () => {
+      const want = absCfg.focus.has('full') ? ABS_ORDER : ABS_ORDER.filter(c => absCfg.focus.has(c));
+      return pkGroups(injFilter(ABS_EX.filter(e => want.includes(e[1]) && (e[2] === 'both' || e[2] === planLoc) && (!(e[5] > 0) || absCfg.wt))), e => e[1], g => ABS_LABEL[g] || cap(g), ABS_ORDER);
+    } }
+  };
+  function pkGroups(list, keyOf, labelOf, order) {
+    const by = {}; list.forEach(e => (by[keyOf(e)] ||= []).push(e[0]));
+    return Object.keys(by).sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(k => ({ label: labelOf(k), names: [...new Set(by[k])].sort((a, b) => a.localeCompare(b)) }));
+  }
+  // the chosen names that are still allowed by the current settings (equipment, location, hidden exercises, target areas)
+  function pkValid(key, avail) { if (GEN) return new Set();   // workouts the app prepares for your schedule never use picks
+    const ok = new Set(avail.map(e => e[0])); return new Set([...PICK[key]].filter(n => ok.has(n))); }
+  function pkNote(key, chosen, total, mins) {
+    const added = total - chosen; if (!chosen) return null;
+    return 'You chose ' + chosen + ' exercise' + (chosen === 1 ? '' : 's') + (added > 0 ? '. The app added ' + added + ' more for your target areas to fill your ' + mins + ' minutes.' : '. That already fills your ' + mins + ' minutes.');
+  }
+  function openExPicker(key) {
+    const def = PICK_DEF[key], sel = PICK[key], groups = def.pool();
+    const open = () => openSheet('Choose exercises', sel.size ? sel.size + ' chosen' : 'None chosen. The app will design the workout.', (body) => {
+      if (!groups.length) { body.appendChild(el('div', 'dpnote', 'No exercises match your current choices. Change your target areas or equipment first.')); return; }
+      const q = el('input', 'pksearch'); q.type = 'search'; q.placeholder = 'Search exercises'; q.setAttribute('aria-label', 'Search exercises'); body.appendChild(q);
+      const rows = [];
+      groups.forEach(g => {
+        const head = el('div', 'pkhead', g.label); body.appendChild(head); const mine = [];
+        g.names.forEach(nm => {
+          const r = el('button', 'pkrow' + (sel.has(nm) ? ' on' : '')); r.setAttribute('role', 'checkbox'); r.setAttribute('aria-checked', String(sel.has(nm)));
+          r.append(el('span', 'pkbox', sel.has(nm) ? '✓' : ''), el('span', 'pkname', nm));
+          r.onclick = () => { sel.has(nm) ? sel.delete(nm) : sel.add(nm); const on = sel.has(nm); r.classList.toggle('on', on); r.setAttribute('aria-checked', String(on)); r.firstChild.textContent = on ? '✓' : ''; $('sheetSub').textContent = sel.size ? sel.size + ' chosen' : 'None chosen. The app will design the workout.'; PICK_PAINT[key] && PICK_PAINT[key](); };
+          body.appendChild(r); mine.push(r); rows.push([r, nm.toLowerCase(), head, mine]);
+        });
+      });
+      q.oninput = () => { const t = q.value.trim().toLowerCase(); rows.forEach(([r, n]) => r.classList.toggle('hidden', !!t && !n.includes(t))); groups.forEach((g, i) => { const hs = rows.filter(x => x[2].textContent === g.label); if (hs[0]) hs[0][2].classList.toggle('hidden', hs.every(x => x[0].classList.contains('hidden'))); }); };
+    }, [['Done', '', closeSheet], ['Clear all', 'secondary', () => { sel.clear(); PICK_PAINT[key] && PICK_PAINT[key](); open(); }]]);
+    open();
+  }
+  function ensurePickBlock(key) {
+    const def = PICK_DEF[key], id = 'pk_' + key; let box = $(id);
+    if (!box) {
+      box = el('div', 'pkblock'); box.id = id;
+      box.append(el('div', 'pkt', 'Choose your own exercises'), el('div', 'pks', 'OPTIONAL. LEAVE EMPTY AND THE APP DESIGNS THE WHOLE WORKOUT. IF YOU PICK ONLY A FEW, THE APP FILLS THE REST OF YOUR TIME WITH OTHER EXERCISES FOR YOUR TARGET AREAS.'));
+      const row = el('div', 'pkrowb'), go = el('button', 'secondary pkgo', ''), clr = el('button', 'pkclr', 'Clear');
+      go.onclick = () => openExPicker(key); clr.onclick = () => { PICK[key].clear(); paint(); };
+      row.append(go, clr); box.appendChild(row);
+      const paint = () => { const n = PICK[key].size; go.textContent = n ? n + ' chosen · edit ›' : 'Pick exercises ›'; clr.classList.toggle('hidden', !n); };
+      PICK_PAINT[key] = paint; $(def.btn).before(box);
+    }
+    PICK_PAINT[key]();
+  }
   function openStrengthConfig() {
+    ensurePickBlock('strength');
     const P = appData && appData.prefs;
     cfg.equip = new Set(P && P.smartEquip ? (planLoc === 'gym' ? P.equipGym : P.equipHome) : (planLoc === 'gym' ? Object.keys(EQUIP) : ['dumbbells', 'bench', 'bands']));
     syncCfg();
@@ -2358,10 +2432,14 @@
     if (!avail.length) { $('cfgOut').replaceChildren(); return say($('cfgMsg'), 'No exercises match. Add more equipment or muscle groups.', 'err'); }
     say($('cfgMsg'), '');
 
+    const pk = pkValid('strength', avail), must = avail.filter(e => pk.has(e[0]));
+    if (must.length > n) n = Math.min(15, must.length);
+    if (cfg.sup && n % 2) n += 1;
     const buckets = {};
-    pickN(r, avail, avail.length).forEach(e => (buckets[e[1]] ||= []).push(e));
-    const order = pickN(r, Object.keys(buckets), Object.keys(buckets).length);
-    const picked = [];
+    pickN(r, avail.filter(e => !pk.has(e[0])), avail.length).forEach(e => (buckets[e[1]] ||= []).push(e));
+    const have = (g) => must.filter(e => e[1] === g).length;   // fill the areas you picked the fewest exercises for first
+    const order = pickN(r, Object.keys(buckets), Object.keys(buckets).length).sort((a, b) => have(a) - have(b));
+    const picked = must.slice();
     while (picked.length < n && order.some(g => buckets[g].length)) {
       for (const g of order) {
         if (picked.length >= n) break;
@@ -2391,6 +2469,7 @@
     body.appendChild(el('div', 'rest-note', cfg.sup
       ? 'Super sets: alternate the pair back-to-back, rest 30s between exercises and 90s after each pair.'
       : 'Rest ' + restFor(I) + 's between sets.'));
+    { const t = pkNote('strength', must.length, picked.length, cfg.dur); if (t) body.appendChild(el('div', 'rest-note', t)); }
     if (picked.length < n) {
       body.appendChild(el('div', 'rest-note', 'Only ' + picked.length + ' exercise' + (picked.length === 1 ? '' : 's') + ' match your equipment and muscle choices. Add more equipment or muscle groups for a fuller workout.'));
     }
@@ -2687,6 +2766,7 @@
   };
 
   function openCalisConfig() {
+    ensurePickBlock('calis');
     syncCal();
     $('calOut').replaceChildren();
     say($('calMsg'), '');
@@ -2717,18 +2797,21 @@
     const target = { light:1, moderate:2, intense:3 }[calCfg.intensity];
     const want = new Set();
     calCfg.cats.forEach(c => c === 'full' ? ['back', 'chest', 'legs', 'core', 'full'].forEach(x => want.add(x)) : want.add(c));
-    const n = Math.max(3, Math.min(15, Math.round(calCfg.dur / I.per)));
+    let n = Math.max(3, Math.min(15, Math.round(calCfg.dur / I.per)));
     const r = rng(Math.floor(Math.random() * 4294967296));
+    const calAvail = injFilter(CAL_EX.filter(e => want.has(e[1]) && (e[2] === 'both' || e[2] === planLoc))), pk = pkValid('calis', calAvail), must = calAvail.filter(e => pk.has(e[0]));
+    if (must.length > n) n = Math.min(15, must.length);
 
     const buckets = {};
     want.forEach(c => {
-      let pool = injFilter(CAL_EX.filter(e => e[1] === c && (e[2] === 'both' || e[2] === planLoc)));
+      let pool = injFilter(CAL_EX.filter(e => e[1] === c && !pk.has(e[0]) && (e[2] === 'both' || e[2] === planLoc)));
       const capped = pool.filter(e => e[3] <= target + 1);
       if (capped.length) pool = capped;
       buckets[c] = pickN(r, pool, pool.length).sort((a, b) => Math.abs(a[3] - target) - Math.abs(b[3] - target));
     });
-    const order = pickN(r, Object.keys(buckets), Object.keys(buckets).length);
-    const picked = [];
+    const haveC = (c) => must.filter(e => e[1] === c).length;
+    const order = pickN(r, Object.keys(buckets), Object.keys(buckets).length).sort((a, b) => haveC(a) - haveC(b));
+    const picked = must.slice();
     while (picked.length < n && order.some(c => buckets[c].length)) {
       for (const c of order) {
         if (picked.length >= n) break;
@@ -2756,6 +2839,7 @@
 
     const body = el('div', 'opt-body');
     body.appendChild(el('div', 'rest-note', 'Rest ' + restFor(I) + 's between sets. Warm up for about 5 minutes first (jumping jacks, arm circles, easy squats) and stretch afterward.'));
+    { const t = pkNote('calis', must.length, picked.length, calCfg.dur); if (t) body.appendChild(el('div', 'rest-note', t)); }
     if (items.length < n) body.appendChild(el('div', 'rest-note', 'Only ' + items.length + ' exercise' + (items.length === 1 ? '' : 's') + ' match your choices. Add more categories for a fuller workout.'));
     const mkRow = (m) => {
       const row = el('div', 'mv');
@@ -2844,6 +2928,7 @@
     window.scrollTo(0, 0);
   };
   function openAbsConfig() {
+    ensurePickBlock('abs');
     syncAbs();
     $('absOut').replaceChildren();
     say($('absMsg'), '');
@@ -2902,9 +2987,11 @@
     const r = rng(Math.floor(Math.random() * 4294967296));
     const cap = P.level === 'beginner' ? 2 : I.tier + 1;
 
+    const absAvail = injFilter(ABS_EX.filter(e => want.includes(e[1]) && (e[2] === 'both' || e[2] === planLoc) && (!(e[5] > 0) || absCfg.wt))), pk = pkValid('abs', absAvail), must = absAvail.filter(e => pk.has(e[0]));
+    if (must.length > n) n = Math.min(15, must.length);
     const bk = {};
     want.forEach(c => {
-      let pool = injFilter(ABS_EX.filter(e => e[1] === c && (e[2] === 'both' || e[2] === planLoc) && (!(e[5] > 0) || absCfg.wt)));
+      let pool = injFilter(ABS_EX.filter(e => e[1] === c && !pk.has(e[0]) && (e[2] === 'both' || e[2] === planLoc) && (!(e[5] > 0) || absCfg.wt)));
       const lo = pool.filter(e => e[3] <= cap); if (lo.length) pool = lo;
       const s = pickN(r, pool, pool.length).sort((a, b) => Math.abs(a[3] - I.tier) - Math.abs(b[3] - I.tier));
       bk[c] = { w: s.filter(e => e[5] > 0), b: s.filter(e => !(e[5] > 0)), k: 0 };
@@ -2912,7 +2999,8 @@
     // with weights on, every other pick from each area is a weighted move
     const left = (c) => bk[c].w.length + bk[c].b.length;
     const take = (c) => { const x = bk[c], w = x.k++ % 2 === 0, a = w ? x.w : x.b, b = w ? x.b : x.w; return a.length ? a.shift() : b.shift(); };
-    const order = pickN(r, Object.keys(bk), Object.keys(bk).length), picked = [];
+    const haveA = (c) => must.filter(e => e[1] === c).length;
+    const order = pickN(r, Object.keys(bk), Object.keys(bk).length).sort((a, b) => haveA(a) - haveA(b)), picked = must.slice();
     while (picked.length < n && order.some(c => left(c))) {
       for (const c of order) { if (picked.length >= n) break; if (left(c)) picked.push(take(c)); }
     }
@@ -2966,6 +3054,7 @@
     body.replaceChildren(); body.classList.remove('reord');
     body.appendChild(formatBox());
     body.appendChild(el('div', 'rest-note', (fmt.circ ? 'Timed circuit: do each exercise once in order (' + restEx + 's to switch between them), then rest ' + restSet + 's and repeat for ' + fmt.S + ' rounds. ' : 'Rest ' + restSet + 's between sets. ') + 'Move slowly, keep your lower back steady and breathe out on the hard part. Stop a set when your form slips, and never pull on your neck.'));
+    { const t = pkNote('abs', must.length, picked.length, absCfg.dur); if (t) body.appendChild(el('div', 'rest-note', t)); }
     if (items.length < n) body.appendChild(el('div', 'rest-note', 'Only ' + items.length + ' exercise' + (items.length === 1 ? '' : 's') + ' match your choices. Add more focus areas for a fuller workout.'));
     if (items.some(m => m.weighted)) body.appendChild(el('div', 'rest-note', 'Start light. Core work is about control, not load. Weights adjust from how your last workouts went. Tap a weight to set or change it.'));
     else if (items.some(m => m.wtd)) body.appendChild(el('div', 'rest-note', 'Pick a weight you can control for every rep.'));
@@ -6940,7 +7029,7 @@
   document.addEventListener('visibilitychange', syncWakeLock);
 
   // ----- settings page -----
-  const APP_VERSION = '1.0-beta · build Nov 28b (abs circuit)';
+  const APP_VERSION = '1.0-beta · build Nov 30 (exercise picker)';
   const SET_ICONS = {
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
     shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
