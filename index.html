@@ -4223,6 +4223,7 @@
 
   // ----- completing workouts -----
   async function addLog(info) {
+    if (guidedOpen() && Guided.done) lsSet('live', null);   // this workout is now logged, so there is nothing left to recover
     const mins = info.actualSecs ? Math.max(1, Math.round(info.actualSecs / 60)) : Math.max(1, Math.round(info.mins || 0));   // a guided workout logs the time it really took
     const entry = {
       id: 'local-' + Date.now() + Math.random().toString(36).slice(2, 6), performed_on: todayLocal(), wtype: info.type,
@@ -6386,7 +6387,26 @@
     }
     return { steps, info };
   }
+  // The workout you are in is saved by itself as you go ('live'). If the page is refreshed or the app is closed mid-workout, the next time
+  // the app opens that saved copy becomes a "Workout in progress" card on Home, with your place and your workout time.
+  const guidedOpen = () => !$('guidedModal').classList.contains('hidden');
+  function autoSaveGuided() {
+    if (!Guided.steps || !Guided.steps.length || Guided.closed || Guided.done || !guidedOpen()) return;
+    try { lsSet('live', packGuided()); } catch (e) { /* storage full or blocked: nothing to do */ }
+  }
+  function recoverLive() {
+    if (guidedOpen()) return;
+    const lv = lsGet('live', null); if (!lv) return;
+    lsSet('live', null);
+    if (lv.v !== 1 || !Array.isArray(lv.steps) || !lv.steps.length || lv.date !== todayLocal()) return;
+    const had = lsGet('paused', null);
+    lsSet('paused', lv);
+    if (had && had.at !== lv.at && had.date === todayLocal()) setTimeout(() => snack('Your interrupted workout was saved. It replaced your earlier saved workout.'), 600);
+  }
+  window.addEventListener('pagehide', autoSaveGuided);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autoSaveGuided(); });
   function pausedWorkout() {
+    recoverLive();
     const r = lsGet('paused', null);
     if (!r || r.v !== 1 || !Array.isArray(r.steps) || !r.steps.length) return null;
     if (r.date !== todayLocal()) { lsSet('paused', null); return null; }   // the day is over
@@ -6559,7 +6579,7 @@
     if (startAt == null) steps = finalizeSteps(steps, info);
     clearInterval(Guided.timer);
     if (info) delete info.actualSecs;
-    Object.assign(Guided, { steps, title, info, done: false, paused: false, resumed: startAt != null, acc: Math.max(0, +elapsedMs || 0), t0: Date.now(), endMs: null });
+    Object.assign(Guided, { steps, title, info, done: false, closed: false, saveN: 0, paused: false, resumed: startAt != null, acc: Math.max(0, +elapsedMs || 0), t0: Date.now(), endMs: null });
     Guided.gl = []; steps.forEach(s => { if (s.g && !Guided.gl.includes(s.g)) Guided.gl.push(s.g); });
     Cue.prime(); LockTimer.begin();
     $('guidedModal').classList.remove('hidden');
@@ -6574,9 +6594,10 @@
     if (st.kind === 'rest' && st.secs && appData && appData.prefs && appData.prefs.autoRest === false) { Guided.paused = true; Guided.pausedMs = st.secs * 1000; }
     const say = st.kind === 'rest' ? 'Rest. ' + secsWords(st.secs) + (nx ? '. Next: ' + (nx.g && nx.g === st.g ? 'set ' + nx.gset : nx.name) : '') : (st.say || st.name);
     Cue.play(st.kind === 'rest' ? 'rest' : 'work', say);
-    guidedRender(); LockTimer.update();
+    guidedRender(); LockTimer.update(); autoSaveGuided();
   }
   function guidedTick() {
+    if (!Guided.done && ++Guided.saveN >= 20) { Guided.saveN = 0; autoSaveGuided(); }   // about every 5 seconds (also covers the workout timer)
     if (Guided.done || Guided.paused) return;
     const st = Guided.steps[Guided.i]; if (!st || !st.secs) return;
     const rem = Math.max(0, Math.ceil((Guided.endAt - Date.now()) / 1000));
@@ -6617,7 +6638,7 @@
     guidedOverview(false);
     clearInterval(Guided.timer); LockTimer.end();
     try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ }
-    $('guidedModal').classList.add('hidden'); Guided.done = true;
+    $('guidedModal').classList.add('hidden'); Guided.done = true; Guided.closed = true; lsSet('live', null);
   }
   function guidedFinish() {
     guidedOverview(false);
@@ -7029,7 +7050,7 @@
   document.addEventListener('visibilitychange', syncWakeLock);
 
   // ----- settings page -----
-  const APP_VERSION = '1.0-beta · build Nov 30 (exercise picker)';
+  const APP_VERSION = '1.0-beta · build Dec 14 (auto-save)';
   const SET_ICONS = {
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
     shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
