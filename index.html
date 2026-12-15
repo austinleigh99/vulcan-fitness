@@ -2197,6 +2197,12 @@
     ['Clean and Jerk','shoulders','barbell',false,'oly'], ['Clean and Press','shoulders','barbell',false,'oly'], ['Power Snatch','shoulders','barbell',false,'oly'], ['Hang Power Snatch','shoulders','barbell',false,'oly'], ['Squat Snatch','shoulders','barbell',false,'oly'], ['Snatch High Pull','traps','barbell',false,'oly'], ['Push Jerk','shoulders','barbell',false,'oly'], ['Split Jerk','shoulders','barbell',false,'oly'], ['Snatch Balance','shoulders','barbell',false,'oly'], ['Dumbbell Snatch','shoulders','dumbbells',false,'oly'], ['Kettlebell Snatch','shoulders','kettlebell',false,'oly'], ['Overhead Squat','quadriceps','barbell',false,'oly'],
     ['Clean Pull','lower back','barbell',false,'oly'], ['Snatch Pull','lower back','barbell',false,'oly']
   ];
+  // uncommon, technical or equipment-heavy lifts: only used when "Expanded exercise library" is on in Workout Defaults (off by default)
+  const UNCOMMON = new Set(['Svend Press', 'Dumbbell Squeeze Press', 'Medicine Ball Push-Ups', 'Ring Push-Ups', 'Meadows Row', 'Seal Row', 'Renegade Row', 'Ring Row', 'Pendlay Row', 'Z Press', 'Dumbbell Y-Raise', 'Incline Dumbbell Y-Raise', 'Battle Rope Waves', 'Half-Kneeling Cable Press', 'Dumbbell Snatch', 'Kettlebell Snatch', 'Zottman Curl', 'Spider Curl', 'Bayesian Curl', 'Drag Curl', 'Ring Biceps Curl', 'JM Press', 'Tate Press', 'Ring Dips', 'Ring Fallout', 'Battle Rope Slams', 'Landmine Rotation', 'Toes-to-Bar', 'Zercher Squat', 'Sissy Squat', 'Pistol Squat to Box', 'Ring Squat', 'Sled Push', 'Sled Drag', 'Overhead Squat', 'Landmine Squat', 'Nordic Curl', 'Glute-Ham Raise', 'Ring Hamstring Curl', 'Hamstring Walkouts', 'Plate Pinch Hold', 'Tibialis Raise', 'Kettlebell Clean', 'Dumbbell Power Clean']);
+  function exAllowed(e) {
+    const P = (appData && appData.prefs) || {};
+    return (e[4] !== 'oly' || !!P.olympic) && (!UNCOMMON.has(e[0]) || !!P.rareEx);
+  }
   function reqOk(req, set) {
     if (req === 'bodyweight') return true;
     if (typeof req === 'string') return (set || cfg.equip).has(req);
@@ -2298,7 +2304,7 @@
   const PICK_DEF = {
     strength: { btn: 'cfgBuild', title: 'Strength', pool: () => {
       const groups = cfg.muscles.size ? MUSCLES.filter(m => cfg.muscles.has(m)) : AREAS[cfg.area].groups, olyOn = !!(appData && appData.prefs && appData.prefs.olympic);
-      return pkGroups(injFilter(EXERCISES.filter(e => groups.includes(e[1]) && reqOk(e[2]) && (e[4] !== 'oly' || olyOn))), e => e[1], g => cap(g), groups);
+      return pkGroups(injFilter(EXERCISES.filter(e => groups.includes(e[1]) && reqOk(e[2]) && exAllowed(e))), e => e[1], g => cap(g), groups);
     } },
     calis: { btn: 'calBuild', title: 'Calisthenics', pool: () => {
       const want = new Set(); calCfg.cats.forEach(c => c === 'full' ? ['back', 'chest', 'legs', 'core', 'full'].forEach(x => want.add(x)) : want.add(c));
@@ -2434,7 +2440,7 @@
 
     const r = rng(Math.floor(Math.random() * 4294967296));
     const olyOn = !!(appData && appData.prefs && appData.prefs.olympic);
-    const avail = injFilter(EXERCISES.filter(e => groups.includes(e[1]) && reqOk(e[2]) && (e[4] !== 'oly' || olyOn)));
+    const avail = injFilter(EXERCISES.filter(e => groups.includes(e[1]) && reqOk(e[2]) && exAllowed(e)));
     if (!avail.length) { $('cfgOut').replaceChildren(); return say($('cfgMsg'), 'No exercises match. Add more equipment or muscle groups.', 'err'); }
     say($('cfgMsg'), '');
 
@@ -4099,6 +4105,7 @@
     // smart weights: the working weight the app has learned for each exercise (stored in lb)
     P.progOn = P.progOn === undefined ? true : !!P.progOn;
     P.olympic = !!P.olympic;
+    P.rareEx = !!P.rareEx;
     const FEEL_OK = ['easy', 'good', 'hard', 'fail'], pin = P.prog && typeof P.prog === 'object' && !Array.isArray(P.prog) ? P.prog : {}, pout = {};
     Object.keys(pin).filter(okName).slice(0, 200).forEach(k => {
       const r = pin[k]; if (!r || !(r.w > 0 && r.w <= 5000)) return;
@@ -6816,7 +6823,7 @@
       return { label: ABS_LABEL[it.focus], near: base.filter(e => e[1] === it.focus).map(mk).sort((a, b) => a.rank - b.rank), all: base.map(mk) };
     }
     const olyOn = !!(appData && appData.prefs && appData.prefs.olympic), eq = gi.equip || cfg.equip, old = EXERCISES.find(e => e[0] === it.name) || [];
-    const base = injFilter(EXERCISES.filter(e => !used.has(e[0]) && (e[4] !== 'oly' || olyOn)), true);
+    const base = injFilter(EXERCISES.filter(e => !used.has(e[0]) && exAllowed(e)), true);
     const rank = (e) => like(e[0]) + (!!e[3] !== !!old[3] ? 4 : 0) + (old.length && isCompound(e) !== isCompound(old) ? 2 : 0) + (old.length && isWeighted(e) !== isWeighted(old) ? 1 : 0);
     const mk = (e) => ({ name: e[0], tag: cap(e[1]) + ' · ' + reqLabel(e[2]), have: reqOk(e[2], eq), make: (sets) => strengthItem(e, sets, gi.intensity), rank: rank(e), e });
     return { label: cap(it.muscle || ''), near: base.filter(e => e[1] === it.muscle && reqOk(e[2], eq)).map(mk).sort((a, b) => a.rank - b.rank), all: base.map(mk) };
@@ -7164,7 +7171,7 @@
   document.addEventListener('visibilitychange', syncWakeLock);
 
   // ----- settings page -----
-  const APP_VERSION = '1.0-beta · build Dec 16 (push / pull days)';
+  const APP_VERSION = '1.0-beta · build Dec 16b (expanded library setting)';
   const SET_ICONS = {
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
     shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
@@ -7540,6 +7547,7 @@
       mw.onclick = openMyWeights; c.appendChild(mw);
     }
     c.appendChild(mkToggle('Olympic lifts', 'Add cleans, snatches and jerks to strength plans. They are technical, so use light weights and learn the form first', P.olympic, v => { P.olympic = v; saveAppData(); }));
+    c.appendChild(mkToggle('Expanded exercise library', 'Include unusual and advanced strength exercises (ring work, sled pushes, Zercher squats, Nordic curls, odd curl and press variations). Off keeps workouts to the common lifts', P.rareEx, v => { P.rareEx = v; saveAppData(); }));
     c.appendChild(mkToggle('Default sets & reps', 'Use the same sets and reps for new strength exercises', P.setsRepsOn, v => { P.setsRepsOn = v; saveAppData(); redraw(); }));
     if (P.setsRepsOn) {
       const pair = el('div', 'wdpair');
